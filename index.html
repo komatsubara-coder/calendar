@@ -313,13 +313,18 @@ function keeperAlive() { return audioCtx && audioCtx.state === "running"; }
 /* 画面のどこをタップしても画面維持オーディオが起動する（カレンダー表示にタップは不要）。
    Silkがページを裏でリロードしても、カレンダーは即表示される。維持オーディオだけは
    自動再生制限のため一度どこかをタップしたときに起動する。 */
+function goFullscreen() {
+  var el = document.documentElement;
+  var fn = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen;
+  if (fn) { try { fn.call(el); } catch (e) {} }
+}
 function enableKeeper() {
   startKeepAwake();
+  goFullscreen();
   if (navigator.wakeLock && navigator.wakeLock.request) {
     navigator.wakeLock.request("screen").catch(function () {});
   }
-  var h = $("hint");
-  if (h && keeperAlive()) h.className = "hidden";
+  if (keeperAlive()) $("hint").className = "hidden";
 }
 document.addEventListener("click", enableKeeper);
 document.addEventListener("touchstart", enableKeeper);
@@ -382,6 +387,12 @@ if (CONFIG.DARK) document.body.className += " dark";
 if (!CONFIG.SHOW_CLOCK) document.body.className += " noclock";
 tick();
 refresh();
+
+/* 画面維持オーディオの自動起動を試みる（Fire OSのSilkは自動再生を許可することが多い）。
+   成功すれば右下ボタンは監視ループが自動で消す。ブロックされた時だけボタンが残り、
+   一度どこかをタップすれば起動する。 */
+startKeepAwake();
+setTimeout(function () { if (keeperAlive()) $("hint").className = "hidden"; }, 1500);
 setInterval(tick, 1000);
 setInterval(nightDim, 60000); nightDim();
 setInterval(minuteCheck, 60000);
