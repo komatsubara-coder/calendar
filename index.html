@@ -286,30 +286,33 @@ $("prevM").addEventListener("click", function () { navTo(monthOffset - 1); });
 $("nextM").addEventListener("click", function () { navTo(monthOffset + 1); });
 $("todayM").addEventListener("click", function () { navTo(0); });
 
-/* ---- 無音WAVを生成（10秒・ループ再生用） ----
-   「音声を再生中」の状態を作ることで、Silkが自動的に
-   ホーム画面へ戻されるのを防ぐ。振幅ゼロなので音は一切出ない。 */
-function silentWavUrl(seconds) {
-  var rate = 8000, n = rate * seconds;
-  var buf = new ArrayBuffer(44 + n);
-  var v = new DataView(buf);
-  function str(off, s) { for (var i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
-  str(0, "RIFF"); v.setUint32(4, 36 + n, true); str(8, "WAVE");
-  str(12, "fmt "); v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, rate, true); v.setUint32(28, rate, true);
-  v.setUint16(32, 1, true); v.setUint16(34, 8, true);
-  str(36, "data"); v.setUint32(40, n, true);
-  for (var i = 44; i < 44 + n; i++) v.setUint8(i, 128);
-  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+/* ---- 画面維持（keep-awake） ----
+   Fire OSのSilkは無音(振幅ゼロ)だと「再生中」と見なさず数分でホームに戻す。
+   そこでWebAudioで“極小だが非ゼロ”の信号を鳴らし続け、再生中状態を維持する。
+   音量は事実上無音レベル(gain 0.0015 ＋ 19kHz付近の超高音)なので耳には聞こえない。 */
+var audioCtx = null, keeperOn = false;
+function startKeepAwake() {
+  try {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    if (!keeperOn) {
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 19000;   // 可聴域上限付近＝ほぼ聞こえない
+      gain.gain.value = 0.0015;      // 極小音量
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start();
+      keeperOn = true;
+    }
+  } catch (e) {}
 }
-
-var keeper = new Audio(silentWavUrl(10));
-keeper.loop = true;
+function keeperAlive() { return audioCtx && audioCtx.state === "running"; }
 
 /* ---- 開始（ブラウザの自動再生制限のため初回タップが必要） ---- */
 $("start").addEventListener("click", function () {
-  keeper.play().catch(function () {});
+  startKeepAwake();
   $("start").style.display = "none";
   if (document.documentElement.requestFullscreen) {
     document.documentElement.requestFullscreen().catch(function () {});
@@ -320,13 +323,13 @@ $("start").addEventListener("click", function () {
   render();  // フルスクリーン化でサイズが変わるので組み直し
 });
 
-/* ---- オーディオの監視 ---- */
+/* ---- 監視: 止まっていたら再開、状態をドットで表示 ---- */
 setInterval(function () {
-  if (keeper.paused) keeper.play().catch(function () {});
-  $("dot").className = keeper.paused ? "" : "on";
-}, 15000);
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+  $("dot").className = keeperAlive() ? "on" : "";
+}, 10000);
 document.addEventListener("visibilitychange", function () {
-  if (!document.hidden && keeper.paused) keeper.play().catch(function () {});
+  if (!document.hidden && audioCtx && audioCtx.state === "suspended") audioCtx.resume();
 });
 
 /* ---- 時計 ---- */
