@@ -13,14 +13,14 @@
   }
   body.dark { background: #111; color: #ddd; }
 
-  /* ===== 開始オーバーレイ（初回タップでオーディオ開始） ===== */
-  #start {
-    position: fixed; inset: 0; z-index: 100;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: #1a73e8; color: #fff; text-align: center;
-    font-size: 34px; cursor: pointer;
+  /* ===== 画面維持のヒント（小さく右下に出すだけ。カレンダーは常に見える） ===== */
+  #hint {
+    position: fixed; right: 12px; bottom: 12px; z-index: 100;
+    background: rgba(26,115,232,.92); color: #fff;
+    font-size: 15px; padding: 8px 14px; border-radius: 8px;
+    cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.25);
   }
-  #start small { font-size: 16px; margin-top: 14px; opacity: .85; }
+  #hint.hidden { display: none; }
 
   /* ===== 上部バー（時計 + 月送り） ===== */
   #bar {
@@ -101,7 +101,7 @@
 </head>
 <body>
 
-<div id="start">タップして開始<small>タップで画面維持用の無音オーディオを再生します</small></div>
+<div id="hint">タップで画面維持をオン</div>
 <header id="bar">
   <div id="clock">--:--</div><div id="date"></div><div id="err"></div>
   <nav id="nav">
@@ -310,24 +310,28 @@ function startKeepAwake() {
 }
 function keeperAlive() { return audioCtx && audioCtx.state === "running"; }
 
-/* ---- 開始（ブラウザの自動再生制限のため初回タップが必要） ---- */
-$("start").addEventListener("click", function () {
+/* 画面のどこをタップしても画面維持オーディオが起動する（カレンダー表示にタップは不要）。
+   Silkがページを裏でリロードしても、カレンダーは即表示される。維持オーディオだけは
+   自動再生制限のため一度どこかをタップしたときに起動する。 */
+function enableKeeper() {
   startKeepAwake();
-  $("start").style.display = "none";
-  if (document.documentElement.requestFullscreen) {
-    document.documentElement.requestFullscreen().catch(function () {});
-  }
   if (navigator.wakeLock && navigator.wakeLock.request) {
     navigator.wakeLock.request("screen").catch(function () {});
   }
-  render();  // フルスクリーン化でサイズが変わるので組み直し
-});
+  var h = $("hint");
+  if (h && keeperAlive()) h.className = "hidden";
+}
+document.addEventListener("click", enableKeeper);
+document.addEventListener("touchstart", enableKeeper);
+$("hint").addEventListener("click", enableKeeper);
 
-/* ---- 監視: 止まっていたら再開、状態をドットで表示 ---- */
+/* ---- 監視: 止まっていたら再開、状態をドットとヒントで表示 ---- */
 setInterval(function () {
   if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
-  $("dot").className = keeperAlive() ? "on" : "";
-}, 10000);
+  var on = keeperAlive();
+  $("dot").className = on ? "on" : "";
+  $("hint").className = on ? "hidden" : "";
+}, 8000);
 document.addEventListener("visibilitychange", function () {
   if (!document.hidden && audioCtx && audioCtx.state === "suspended") audioCtx.resume();
 });
