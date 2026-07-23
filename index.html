@@ -13,6 +13,24 @@
   }
   body.dark { background: #111; color: #ddd; }
 
+  /* ===== 合言葉入力オーバーレイ（初回のみ） ===== */
+  #lock {
+    position: fixed; inset: 0; z-index: 200;
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    background: #1a73e8; color: #fff; text-align: center;
+  }
+  #lock.show { display: flex; }
+  #lock h1 { font-size: 30px; font-weight: 600; margin: 0 0 20px; }
+  #lock input {
+    font-size: 26px; padding: 12px 16px; border: 0; border-radius: 10px;
+    width: 300px; text-align: center; box-sizing: border-box;
+  }
+  #lock button {
+    margin-top: 16px; font-size: 22px; padding: 12px 40px;
+    border: 0; border-radius: 10px; background: #0b47a1; color: #fff; cursor: pointer;
+  }
+  #lockerr { min-height: 22px; margin-top: 14px; font-size: 16px; color: #ffd54f; }
+
   /* ===== 画面維持のヒント（小さく右下に出すだけ。カレンダーは常に見える） ===== */
   #hint {
     position: fixed; right: 12px; bottom: 12px; z-index: 100;
@@ -101,6 +119,12 @@
 </head>
 <body>
 
+<div id="lock">
+  <h1>合言葉を入力してください</h1>
+  <input id="lockinput" type="password" inputmode="text" autocomplete="off" placeholder="合言葉">
+  <button id="lockbtn">開く</button>
+  <div id="lockerr"></div>
+</div>
 <div id="hint">タップで画面維持をオン</div>
 <header id="bar">
   <div id="clock">--:--</div><div id="date"></div><div id="err"></div>
@@ -120,6 +144,10 @@
 var CONFIG = {
   // Apps Scriptをデプロイして得た「ウェブアプリのURL」を貼る
   APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbzBRpfiVPNpFeE9-SfqYnvUlhQriiDBocFKg7inEUrqLkVzyUjA0fjOKmJ1FpahCOL3DA/exec",
+
+  // 合言葉。Apps Script側の SECRET と必ず同じにすること。
+  // 初回に画面で入力すると端末に保存され、以後その端末では再入力不要。
+  PASSWORD: "aozora4917",
 
   DATE_FONT_PX: 34,     // 日付数字の大きさ
   WDAY_FONT_PX: 30,     // 曜日の大きさ
@@ -149,6 +177,28 @@ var eventCache = {};        // {"2026-7": [...]} 月ごとの予定キャッシ�
 
 function pad2(n) { return ("0" + n).slice(-2); }
 function ymd(d) { return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); }
+
+/* ---- 合言葉（初回のみ入力→localStorageに保存→以後その端末では不要） ---- */
+function getPassword() {
+  try { return localStorage.getItem("cal_pw") || ""; } catch (e) { return window._pw || ""; }
+}
+function setPassword(v) {
+  try { localStorage.setItem("cal_pw", v); } catch (e) { window._pw = v; }
+}
+function showLock(msg) {
+  $("lockerr").textContent = msg || "";
+  $("lock").className = "show";
+  var inp = $("lockinput");
+  inp.value = ""; setTimeout(function () { inp.focus(); }, 100);
+}
+function submitLock() {
+  var v = $("lockinput").value.trim();
+  if (!v) return;
+  setPassword(v);                 // 保存してから再取得を試みる
+  $("lock").className = "";
+  enableKeeper();                 // 入力操作をきっかけに画面維持オーディオも起動
+  refresh();                      // 合言葉ちがいなら refresh 内で再度ロックが出る
+}
 function isHoliday(ev) { return typeof ev.c === "string" && ev.c.indexOf("#holiday") >= 0; }
 function evColor(ev) { return CONFIG.COLORS[ev.c] || CONFIG.COLORS.DEFAULT || "#7b1fa2"; }
 
@@ -178,11 +228,16 @@ function fetchMonth(mc, done) {
   var first = mc.cells[0].d;
   var last = mc.cells[mc.cells.length - 1].d;
   var url = CONFIG.APPS_SCRIPT_URL +
-    "?start=" + ymd(new Date(first.getTime() - 86400000)) +
+    "?key=" + encodeURIComponent(getPassword()) +
+    "&start=" + ymd(new Date(first.getTime() - 86400000)) +
     "&end=" + ymd(new Date(last.getTime() + 2 * 86400000));
   fetch(url)
     .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function (list) {
+      if (!Array.isArray(list)) {           // {error:"unauthorized"} が返った＝合言葉ちがい
+        showLock("合言葉が正しくありません");
+        throw new Error("unauthorized");
+      }
       eventCache[key] = list;
       try { localStorage.setItem("evc_" + key, JSON.stringify(list)); } catch (e) {}
       $("err").textContent = "";
@@ -385,14 +440,25 @@ window.addEventListener("resize", function () {
 /* ---- 初期化 ---- */
 if (CONFIG.DARK) document.body.className += " dark";
 if (!CONFIG.SHOW_CLOCK) document.body.className += " noclock";
-tick();
-refresh();
 
-/* 画面維持オーディオの自動起動を試みる（Fire OSのSilkは自動再生を許可することが多い）。
-   成功すれば右下ボタンは監視ループが自動で消す。ブロックされた時だけボタンが残り、
-   一度どこかをタップすれば起動する。 */
-startKeepAwake();
-setTimeout(function () { if (keeperAlive()) $("hint").className = "hidden"; }, 1500);
+/* 合言葉の送信（ボタン / Enterキー） */
+$("lockbtn").addEventListener("click", submitLock);
+$("lockinput").addEventListener("keydown", function (e) {
+  if (e.key === "Enter") submitLock();
+});
+
+tick();
+
+/* 合言葉が未保存なら入力画面を出す。保存済みなら通常起動。 */
+if (getPassword()) {
+  refresh();
+  /* 画面維持オーディオの自動起動を試みる（Fire OSのSilkは自動再生を許可することが多い）。
+     成功すれば右下ボタンは監視ループが自動で消す。ブロックされた時だけボタンが残る。 */
+  startKeepAwake();
+  setTimeout(function () { if (keeperAlive()) $("hint").className = "hidden"; }, 1500);
+} else {
+  showLock("");
+}
 setInterval(tick, 1000);
 setInterval(nightDim, 60000); nightDim();
 setInterval(minuteCheck, 60000);
